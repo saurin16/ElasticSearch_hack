@@ -1,0 +1,66 @@
+# IncidentIQ — Incident Response Workflow
+# Import this in Kibana → Workflows → Create new workflow
+#
+# This workflow is exposed as a tool to the IncidentIQ agent.
+# When the agent completes an investigation, it calls this workflow
+# to create a formal incident record in Elasticsearch.
+
+name: incident-response-workflow
+description: >
+  Creates a formal incident record in the 'incidents' index after
+  the IncidentIQ agent completes an investigation. Documents the
+  root cause, affected services, and remediation steps.
+
+triggers:
+  - type: api
+
+inputs:
+  incident_title:
+    type: string
+    description: Short title for the incident
+  severity:
+    type: string
+    description: Severity level (P1, P2, P3)
+  affected_services:
+    type: string
+    description: Comma-separated list of affected services
+  affected_hosts:
+    type: string
+    description: Comma-separated list of affected hosts
+  root_cause:
+    type: string
+    description: Root cause analysis summary
+  remediation:
+    type: string
+    description: Remediation steps taken or recommended
+
+steps:
+  # Step 1: Create the incident document
+  - id: create_incident
+    type: elasticsearch.index
+    config:
+      index: incidents
+      document:
+        "@timestamp": "{{ now }}"
+        incident.id: "INC-{{ execution_id }}"
+        incident.title: "{{ inputs.incident_title }}"
+        incident.severity: "{{ inputs.severity }}"
+        incident.status: "open"
+        incident.root_cause: "{{ inputs.root_cause }}"
+        incident.affected_services: "{{ inputs.affected_services }}"
+        incident.affected_hosts: "{{ inputs.affected_hosts }}"
+        incident.remediation: "{{ inputs.remediation }}"
+        incident.created_by: "incidentiq-agent"
+
+  # Step 2: Log the incident creation
+  - id: log_creation
+    type: elasticsearch.index
+    config:
+      index: app-logs
+      document:
+        "@timestamp": "{{ now }}"
+        service.name: "incidentiq-agent"
+        host.name: "agent-builder"
+        log.level: "INFO"
+        message: "Incident record created: {{ inputs.incident_title }} ({{ inputs.severity }})"
+        event.category: "incident-management"

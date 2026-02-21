@@ -1,0 +1,60 @@
+[
+  {
+    "name": "search_error_logs",
+    "description": "Search application error and warning logs within a time window. Returns error counts grouped by service, error type, and log level. Use this FIRST when investigating an incident to understand the blast radius \u2014 which services are affected and what types of errors are occurring.",
+    "type": "esql",
+    "configuration": {
+      "query": "FROM app-logs\n| WHERE log.level IN (\"ERROR\", \"FATAL\", \"WARN\")\n| STATS error_count = COUNT(*), latest = MAX(@timestamp) BY service.name, error.type, log.level\n| SORT error_count DESC\n| LIMIT 20"
+    }
+  },
+  {
+    "name": "get_error_details",
+    "description": "Get detailed error log messages for a specific service. Use this AFTER search_error_logs to drill into the actual error messages, stack traces, and HTTP status codes for the most affected service. Provide the service name as parameter.",
+    "type": "esql",
+    "configuration": {
+      "query": "FROM app-logs\n| WHERE service.name == ?service_name AND log.level IN (\"ERROR\", \"FATAL\")\n| KEEP @timestamp, service.name, host.name, log.level, message, error.type, error.message, http.response.status_code\n| SORT @timestamp DESC\n| LIMIT 25"
+    },
+    "params": {
+      "service_name": {
+        "type": "string",
+        "description": "The service name to investigate (e.g. payment-service)"
+      }
+    }
+  },
+  {
+    "name": "analyze_host_metrics",
+    "description": "Analyze infrastructure metrics (CPU, memory, disk) for all hosts. Shows average and peak values. Use this to identify which hosts are under stress and correlate with application errors.",
+    "type": "esql",
+    "configuration": {
+      "query": "FROM infra-metrics\n| STATS avg_cpu = AVG(system.cpu.total.pct), max_cpu = MAX(system.cpu.total.pct), avg_mem = AVG(system.memory.used.pct), max_mem = MAX(system.memory.used.pct), avg_disk = AVG(system.disk.used.pct) BY host.name\n| SORT max_cpu DESC\n| LIMIT 10"
+    }
+  },
+  {
+    "name": "correlate_host_timeline",
+    "description": "Get a time-series view of CPU and memory for a specific host, bucketed in 5-minute intervals. Use this to see WHEN a host started showing stress and correlate it with the error timeline.",
+    "type": "esql",
+    "configuration": {
+      "query": "FROM infra-metrics\n| WHERE host.name == ?host_name\n| STATS avg_cpu = AVG(system.cpu.total.pct), avg_mem = AVG(system.memory.used.pct) BY bucket = BUCKET(@timestamp, 5 minutes)\n| SORT bucket DESC\n| LIMIT 36"
+    },
+    "params": {
+      "host_name": {
+        "type": "string",
+        "description": "The host name to analyze (e.g. db-primary-01)"
+      }
+    }
+  },
+  {
+    "name": "search_runbooks",
+    "description": "Search the IT operations runbook knowledge base for remediation procedures. Matches against runbook titles, symptoms, and categories. Use this after identifying the root cause to find established remediation steps.",
+    "type": "esql",
+    "configuration": {
+      "query": "FROM runbooks\n| WHERE category == ?search_term\n| KEEP title, severity, symptoms, root_cause, remediation_steps, prevention\n| LIMIT 5"
+    },
+    "params": {
+      "search_term": {
+        "type": "string",
+        "description": "Category or term to match (e.g. database, network, application)"
+      }
+    }
+  }
+]
